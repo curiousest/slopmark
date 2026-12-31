@@ -20,7 +20,7 @@ Captions already work on most players, so nothing new is needed to show it.
 ## Format
 
 1. **Line 1, required:** `[AI SLOP, BEST BEFORE MMM YYYY]`. Capitals, English month. 31 characters, so it fits a 32-character TV caption row.
-2. **Line 2, at least once:** `[Generated MMM YYYY, model, model]`. List every model.
+2. **Line 2, at least once:** `[Generated MMM YYYY, model, model]`. List every model, main ones first.
 3. Plain text only. No styling or position.
 4. During speech, line 1 goes above the words. Never change the words.
 5. The date lasts to the end of its month.
@@ -53,18 +53,26 @@ The tide is coming in.
 
 ## Use
 
-Needs Node. Takes `.srt` or `.vtt`.
+Needs Node. Video also needs ffmpeg.
 
 ```sh
-# add
+# video: picture and sound are copied as they are
+node slopmark.js in.mp4 out.mp4 --models "Claude Opus 5.5, Kling 4.5"
+
+# caption file
 node slopmark.js in.srt out.srt --models "Claude Opus 5.5, Kling 4.5"
 
-# no captions yet
+# caption file from a video
+node slopmark.js in.mp4 out.srt --models "Claude Opus 5.5, Kling 4.5"
+
+# no video or captions to hand
 node slopmark.js - out.srt --length 1:30 --models "Kling 4.5"
 
 # read
-node slopmark.js --read out.srt
+node slopmark.js --read out.mp4
 ```
+
+Takes `.mp4` `.m4v` `.mov` `.mkv` `.webm` `.srt` `.vtt`.
 
 ```json
 {
@@ -78,16 +86,21 @@ node slopmark.js --read out.srt
 | Option | Default |
 |---|---|
 | `--models` | Required |
-| `--generated "DEC 2026"` | This month |
+| `--generated "DEC 2026"` | This month. Set it if you rebuild the video later |
 | `--best "JUN 2027"` | Six months after generated |
-| `--length 1:30` | End of the last caption |
+| `--length 1:30` | The video, or the end of the last caption |
 | `--mode always\|gaps\|start` | `always` |
 
-Then upload the file as the video's captions.
+| Where it's going | Use |
+|---|---|
+| Upload site | Upload `out.srt` as the captions |
+| Sent as a file | `out.mp4` |
+| Web page | `<track kind="captions" src="out.vtt" srclang="en" default>` |
+| Must always show | Burn `out.srt` into the picture with a video editor |
 
 ## Limits
 
-- Only shows with captions on.
+- Shows when captions are on. In a video file its track is marked as default, but some players still leave it off.
 - Anyone can delete it. It informs, it doesn't prove.
 
 MIT

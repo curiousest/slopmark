@@ -36,4 +36,34 @@ A.throws(()=>C.merge(srt,{best:'June 2027'}));A.throws(()=>C.merge(srt,{best:'AB
 // no silent claims: models are required, dates default to now and six months on
 A.throws(()=>lib.merge(srt,{}),/model/);
 A(lib.label({generated:'DEC 2026',models:'X'}).main.includes('JUN 2027'));A(lib.label({generated:'JUN 2026',models:'X'}).main.includes('DEC 2026'));A(lib.label({generated:'JUL 2026',models:'X'}).main.includes('JAN 2027'));
+// video, when ffmpeg is here
+const {spawnSync}=require('child_process'),fs=require('fs'),path=require('path');
+if(spawnSync('ffmpeg',['-version']).error)console.log('no ffmpeg: video tests skipped');
+else{
+ const dir=fs.mkdtempSync(path.join(require('os').tmpdir(),'slopmark-test-')),p=f=>path.join(dir,f),W=['--models','Claude Opus 5.5, Kling 4.5','--generated','DEC 2026'];
+ const ff=(...x)=>{const q=spawnSync('ffmpeg',['-v','error','-y',...x],{encoding:'utf8'});A.equal(q.status,0,q.stderr);return q.stdout};
+ const js=(...x)=>spawnSync('node',[path.join(__dirname,'slopmark.js'),...x],{encoding:'utf8'}),ok=(...x)=>{const q=js(...x);A.equal(q.status,0,q.stderr);return q.stdout};
+ const got=f=>{const {expired,...q}=JSON.parse(ok('--read',p(f)));return q},hash=(f,s)=>ff('-i',p(f),'-map','0:'+s,'-c','copy','-f','md5','-');
+ const streams=f=>JSON.parse(spawnSync('ffprobe',['-v','error','-select_streams','s','-show_streams','-of','json',p(f)],{encoding:'utf8'}).stdout).streams;
+ const words=(f,n=0)=>ff('-i',p(f),'-map','0:s:'+n,'-f','srt','-');
+ try{
+  fs.writeFileSync(p('s.srt'),srt);
+  const pic=['-f','lavfi','-i','testsrc=s=160x90:r=10:d=20'],tone=['-f','lavfi','-i','sine=d=20'];
+  ff(...pic,...tone,'-c:v','mpeg4','-c:a','aac',p('plain.mp4'));
+  ff(...pic,'-c:v','mpeg4',p('silent.mov'));
+  ff(...pic,...tone,'-i',p('s.srt'),'-map','0','-map','1','-map','2','-map','2','-c:v','mpeg4','-c:a','aac','-c:s','mov_text','-metadata:s:s:0','language=fra','-metadata:s:s:1','language=deu',p('two.mp4'));
+  A.equal(ok('--read',p('plain.mp4')).trim(),'No label');
+  for(const [i,o] of [['plain.mp4','a.mp4'],['silent.mov','b.mov'],['plain.mp4','c.mkv'],['two.mp4','d.mp4'],['a.mp4','e.mp4']]){ok(p(i),p(o),...W);A.deepEqual(got(o),facts);A.equal(streams(o)[0].disposition.default,1)}
+  for(const s of ['v','a'])A.equal(hash('plain.mp4',s),hash('a.mp4',s),'picture and sound must not change');
+  A.deepEqual(streams('d.mp4').map(s=>s.tags.language),['fra','deu']);
+  for(const n of [0,1]){A(words('d.mp4',n).includes(M+'\nThe tide is coming in.'));A(words('d.mp4',n).includes('then goes back out.'))}
+  A.equal(words('a.mp4').split(M).length,words('e.mp4').split(M).length,'relabelling must not double up');
+  ok(p('plain.mp4'),p('g.mp4'),...W,'--mode','start');A.equal(words('g.mp4').split(M).length,2);A.deepEqual(got('g.mp4'),facts);
+  ok(p('two.mp4'),p('out.srt'),...W);A.deepEqual(got('out.srt'),facts);A(fs.readFileSync(p('out.srt'),'utf8').includes('then goes back out.'));
+  ok(p('plain.mp4'),p('only.vtt'),...W);A(Math.abs(C.parse(fs.readFileSync(p('only.vtt'),'utf8')).cues.at(-1).end-20)<.1);
+  const before=fs.readFileSync(p('plain.mp4'));
+  for(const x of [[p('plain.mp4'),p('plain.mp4'),...W],[p('plain.mp4'),p('x.mp4')],[p('s.srt'),p('x.mp4'),...W],['-',p('x.mp4'),...W],[p('none.mp4'),p('x.mp4'),...W],['--read']]){const q=js(...x);A.equal(q.status,1);A(!/at .*slopmark/.test(q.stderr),q.stderr);console.log('  refused:',q.stderr.trim().replaceAll(dir,'').slice(0,90))}
+  A.deepEqual(fs.readFileSync(p('plain.mp4')),before);
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+}
 console.log('all passed');

@@ -1,8 +1,10 @@
 {
   "name": "slopmark",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A best before date for AI video, carried in its captions.",
   "main": "slopmark.js",
-  "scripts": { "test": "node test.js" },
+  "scripts": {
+    "test": "node test.js"
+  },
   "license": "MIT"
 }

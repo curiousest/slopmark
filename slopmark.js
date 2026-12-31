@@ -118,20 +118,72 @@
   const toVTT = r => 'WEBVTT\n\n' + r.keep.map(k => k + '\n\n').join('') + r.cues.map(c => `${stamp(c.start, '.')} --> ${stamp(c.end, '.')}${c.set ? ' ' + c.set : ''}\n${c.text}\n`).join('\n');
   const api = { secs, parse, merge, read, toSRT, toVTT, label };
 
+  // Everything below is the command line. Video needs ffmpeg.
+  const VIDEO = { mp4: 'mov_text', m4v: 'mov_text', mov: 'mov_text', mkv: 'srt', webm: 'webvtt' };
+  const PICTURES = ['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle', 'xsub'];
+  const kind = f => VIDEO[f.split('.').pop().toLowerCase()];
+
+  function run(cmd, args) {
+    const r = require('child_process').spawnSync(cmd, ['-v', 'error', ...args], { encoding: 'utf8', maxBuffer: 1 << 28 });
+    if (r.error) throw new Error(r.error.code === 'ENOENT' ? 'Video files need ffmpeg installed.' : r.error.message);
+    if (r.status) throw new Error(r.stderr.trim() || cmd + ' failed.');
+    return r.stdout;
+  }
+
+  // A video's length and its caption tracks, as SRT text.
+  function open(file) {
+    const info = JSON.parse(run('ffprobe', ['-show_format', '-show_streams', '-of', 'json', file]));
+    const subs = info.streams.filter(s => s.codec_type === 'subtitle');
+    if (subs.some(s => PICTURES.includes(s.codec_name))) throw new Error('This video has captions stored as pictures, which can\'t be labelled.');
+    return { length: +info.format.duration || 0, tracks: subs.map(s => ({ lang: s.tags?.language, srt: run('ffmpeg', ['-i', file, '-map', '0:' + s.index, '-f', 'srt', '-']) })) };
+  }
+
+  // Copies picture and sound untouched and labels every caption track, or adds one.
+  function labelVideo(input, output, o) {
+    const fs = require('fs'), path = require('path'), v = open(input);
+    if (fs.existsSync(output) && fs.realpathSync(input) === fs.realpathSync(output)) throw new Error('Write to a different file.');
+    const tracks = v.tracks.length ? v.tracks : [{ srt: '' }], dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'slopmark-'));
+    try {
+      const files = tracks.map((t, i) => {
+        const f = path.join(dir, i + '.srt');
+        fs.writeFileSync(f, toSRT(merge(t.srt, { ...o, length: o.length || v.length })));
+        return f;
+      });
+      run('ffmpeg', ['-y', '-i', input, ...files.flatMap(f => ['-i', f]), '-map', '0:v', '-map', '0:a?', ...files.flatMap((f, i) => ['-map', i + 1 + ':s']),
+        '-c', 'copy', '-c:s', kind(output), ...tracks.flatMap((t, i) => ['-metadata:s:s:' + i, 'language=' + (t.lang || 'eng')]), '-disposition:s:0', 'default', output]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    if (!open(output).tracks.every(t => read(t.srt))) throw new Error('The label did not survive in ' + output);
+    return tracks.length;
+  }
+
+  function cli(a) {
+    const fs = require('fs'), o = {}, files = [];
+    for (let i = 0; i < a.length; i++) a[i].startsWith('--') ? o[a[i].slice(2)] = a[++i] : files.push(a[i]);
+    const text = f => f === '-' ? '' : kind(f) ? open(f).tracks[0]?.srt : fs.readFileSync(f, 'utf8');
+    if ('read' in o) {
+      if (!o.read) throw new Error('Usage: node slopmark.js --read file');
+      const found = (kind(o.read) ? open(o.read).tracks.map(t => t.srt) : [text(o.read)]).map(t => read(t)).find(Boolean);
+      return console.log(found ? JSON.stringify(found, null, 2) : 'No label');
+    }
+    if (files.length !== 2) throw new Error('Usage: node slopmark.js in.mp4 out.mp4 --models "Model 1, Model 2" [--best "JUN 2027"] [--generated "DEC 2026"] [--mode always|gaps|start] [--length 1:30]');
+    if (o.length) { o.length = secs(o.length); if (!o.length) throw new Error('Write the length like 1:30.'); }
+    if (o.mode && !['always', 'gaps', 'start'].includes(o.mode)) throw new Error('Mode is always, gaps or start.');
+    const [input, output] = files;
+    if (kind(output)) {
+      if (!kind(input)) throw new Error('To write a video, start from a video.');
+      const n = labelVideo(input, output, o);
+      return console.log(`Wrote ${output}: ${n} caption track${n > 1 ? 's' : ''}`);
+    }
+    if (kind(input) && !o.length) o.length = open(input).length;
+    const r = merge(text(input), o);
+    fs.writeFileSync(output, /\.vtt$/i.test(output) ? toVTT(r) : toSRT(r));
+    console.log(`Wrote ${output}: ${r.cues.length} captions`);
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
     if (require.main === module) {
-      const fs = require('fs'), a = process.argv.slice(2), o = {}, files = [];
-      for (let i = 0; i < a.length; i++) a[i].startsWith('--') ? o[a[i].slice(2)] = a[++i] : files.push(a[i]);
-      try {
-        if ('read' in o) { const f = read(fs.readFileSync(o.read, 'utf8')); console.log(f ? JSON.stringify(f, null, 2) : 'No label'); return; }
-        if (files.length !== 2) throw new Error('Usage: node slopmark.js in.srt out.srt --models "Model 1, Model 2" [--best "JUN 2027"] [--generated "DEC 2026"] [--length 1:30] [--mode always|gaps|start]');
-        if (o.length) { o.length = secs(o.length); if (!o.length) throw new Error('Write the length like 1:30.'); }
-        if (o.mode && !['always', 'gaps', 'start'].includes(o.mode)) throw new Error('Mode is always, gaps or start.');
-        const r = merge(files[0] === '-' ? '' : fs.readFileSync(files[0], 'utf8'), o);
-        fs.writeFileSync(files[1], /\.vtt$/i.test(files[1]) ? toVTT(r) : toSRT(r));
-        console.log(`Wrote ${files[1]}: ${r.cues.length} captions`);
-      } catch (e) { console.error(e.message); process.exit(1); }
+      try { cli(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(1); }
     }
   } else root.captionLabel = api;
 })(typeof self !== 'undefined' ? self : this);
