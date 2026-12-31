@@ -2,6 +2,8 @@
 
 A best before date for AI video, carried in its captions.
 
+Novel AI-generated content becomes distasteful after 3-6 months.
+
 ```
 [AI SLOP, BEST BEFORE JUN 2027]
 [Generated DEC 2026, Claude Opus 5.5, Kling 4.5]
@@ -13,7 +15,7 @@ A best before date for AI video, carried in its captions.
 
 ## Why
 
-AI video dates fast. Food tells you what's in it and when it goes off. This does the same for video, for people and for software.
+Food tells you what's in it and when it goes off. This does the same for video, for people and for software.
 
 Captions already work on most players, so nothing new is needed to show it.
 
