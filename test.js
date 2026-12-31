@@ -1,0 +1,39 @@
+const A=require('assert'),lib=require('./slopmark.js'),EX={best:'JUN 2027',generated:'DEC 2026',models:'Claude Opus 5.5, Kling 4.5'},C={...lib,merge:(s,o)=>lib.merge(s,{...EX,...o})};const M='[AI SLOP, BEST BEFORE JUN 2027]',D='[Generated DEC 2026, Claude Opus 5.5, Kling 4.5]';
+const srt='1\n00:00:04,000 --> 00:00:07,000\nThe tide is coming in.\n\n2\n00:00:07,200 --> 00:00:12,000\nIt covers the rocks twice a day,\nthen goes back out.\n\n3\n00:00:16,000 --> 00:00:19,000\n<i>By evening</i> the beach is clear.\n';
+const at=(r,t)=>r.cues.filter(c=>c.start<=t&&t<c.end);
+const check=(r,len,mode)=>{for(let i=1;i<r.cues.length;i++)A(r.cues[i].start>=r.cues[i-1].end-1e-9,'overlap');
+ if(mode==='always')for(let t=0;t<len;t+=.05){const c=at(r,t);A.equal(c.length,1,'t='+t);A.equal(c[0].text.split(M).length,2)}};
+let r=C.merge(srt,{length:20});check(r,20,'always');A.equal(at(r,1)[0].text,M+'\n'+D);A.equal(at(r,5)[0].text,M+'\nThe tide is coming in.');A.equal(at(r,14)[0].text,M);A.equal(at(r,7.1)[0].text,M+'\nThe tide is coming in.');
+A(C.toSRT(r).includes('<i>By evening</i>'));
+// round trip both formats, CRLF + BOM
+for(const f of ['toSRT','toVTT'])A.deepEqual(C.parse(C[f](r)).cues.map(c=>[c.start,c.end,c.text]),r.cues.map(c=>[c.start,c.end,c.text]));
+A.deepEqual(C.merge('\uFEFF'+srt.replace(/\n/g,'\r\n'),{length:20}),r);
+// gaps mode never touches speech; start mode only opens
+let g=C.merge(srt,{length:20,mode:'gaps'});check(g,20);A.equal(at(g,5)[0].text,'The tide is coming in.');A.equal(at(g,14)[0].text,M);
+let s=C.merge(srt,{length:20,mode:'start'});A.equal(at(s,1)[0].text,M+'\n'+D);A.equal(at(s,14).length,0);A.equal(at(s,5)[0].text,'The tide is coming in.');
+// speech from 0, no silence: every fact still appears
+let z=C.merge('1\n00:00:00,000 --> 00:00:03,000\nHi\n\n2\n00:00:03,000 --> 00:00:06,000\nBye\n');check(z,6,'always');A.equal(z.cues[0].text,M+'\n'+D+'\nHi');A.equal(z.cues[1].text,M+'\nBye');
+for(const mode of ['gaps','start'])A.equal(C.merge('1\n00:00:00,000 --> 00:00:03,000\nHi\n',{mode}).cues[0].text,M+'\n'+D+'\nHi');
+// VTT: settings, STYLE, NOTE, ids, short times, overlapping speakers
+let v=C.merge('WEBVTT\n\nSTYLE\n::cue{color:red}\n\nNOTE hi\n\nid1\n00:02.500 --> 00:05.000 line:0 align:start\nA\n\n00:04.000 --> 00:06.000\nB\n',{length:9});check(v,9,'always');A.equal(at(v,4.5)[0].text,M+'\nA\nB');A.equal(at(v,5.5)[0].text,M+'\nB');A(C.toVTT(v).includes('::cue{color:red}'));A(C.toVTT(v).includes('line:0 align:start'));A(!C.toSRT(v).includes('line:0'));
+// label only, long times, errors
+let l=C.merge('',{length:3700});check(l,30,'always');A(C.toSRT(l).includes('01:01:40,000'));
+A.throws(()=>C.merge(''));A.throws(()=>C.merge('hello'));A(isNaN(C.secs('abc')));
+// random files
+let seed=7;const R=()=>(seed=seed*16807%2147483647)/2147483647;
+for(let n=0;n<300;n++){let t=0,b='',N=1+R()*12|0,said=[];for(let i=0;i<N;i++){t+=R()*4-(R()<.2?1:0);t=Math.max(0,Math.round(t*1000)/1000);const e=t+.3+R()*4;const f=x=>{const m=Math.round(x*1000);return '00:'+String(m/60000|0).padStart(2,'0')+':'+String((m/1000|0)%60).padStart(2,'0')+','+String(m%1000).padStart(3,'0')};b+=`${i+1}\n${f(t)} --> ${f(e)}\nline${i}.\n\n`;said.push([(t+e)/2,'line'+i+'.']);t=e}
+ const q=C.merge(b,{length:t+3});check(q,t+3,'always');for(const [m,x] of said)A(at(q,m)[0].text.includes(x))}
+// protocol: length, reading back, damage, relabelling
+A(M.length<=32,'label must fit one 32-character TV caption row');console.log('label is',M.length,'characters');
+const facts={bestBefore:'2027-06',generated:'2026-12',models:['Claude Opus 5.5','Kling 4.5']},now=new Date(2026,11,31);
+for(const mode of ['always','gaps','start'])for(const src of [srt,'1\n00:00:00,000 --> 00:00:03,000\nHi\n'])for(const f of ['toSRT','toVTT'])A.deepEqual(C.read(C[f](C.merge(src,{mode})),now),{...facts,expired:false});
+A.equal(C.read(srt),null);A.equal(C.read(C.toSRT(r),new Date(2027,5,30)).expired,false);A.equal(C.read(C.toSRT(r),new Date(2027,6,1)).expired,true);
+A.equal(C.read(C.toSRT(r).toUpperCase(),now).bestBefore,'2027-06');A.deepEqual(C.read(C.toSRT(r).toUpperCase(),now).models,['CLAUDE OPUS 5.5','KLING 4.5']);
+A.deepEqual(C.read('1\n00:00:00,000 --> 00:00:03,000\n<i>[AI SLOP, BEST\nBEFORE JUN 2027]</i>\n[Generated DEC 2026,\nClaude Opus 5.5, Kling 4.5]',now),{...facts,expired:false});
+for(const mode of ['always','gaps','start'])A.deepEqual(C.merge(C.toSRT(C.merge(srt,{length:20,mode})),{length:20,mode}).cues,C.merge(srt,{length:20,mode}).cues);
+let n2=C.toSRT(C.merge(C.toSRT(r),{best:'jan 2030',models:'X 1'}));A(!n2.includes('JUN 2027'));A.deepEqual(C.read(n2,now),{bestBefore:'2030-01',generated:'2026-12',models:['X 1'],expired:false});
+A.throws(()=>C.merge(srt,{best:'June 2027'}));A.throws(()=>C.merge(srt,{best:'ABC 2027'}));A.throws(()=>C.merge(srt,{models:' '}));
+// no silent claims: models are required, dates default to now and six months on
+A.throws(()=>lib.merge(srt,{}),/model/);
+A(lib.label({generated:'DEC 2026',models:'X'}).main.includes('JUN 2027'));A(lib.label({generated:'JUN 2026',models:'X'}).main.includes('DEC 2026'));A(lib.label({generated:'JUL 2026',models:'X'}).main.includes('JAN 2027'));
+console.log('all passed');
